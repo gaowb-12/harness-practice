@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+/**
+ * Pre-commit Hook - 提交前自动运行 Quality Gates
+ *
+ * 此脚本会在 git commit 前自动运行所有检查
+ * 如果检查失败，commit 将被拒绝
+ */
+
+const { execSync } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+const SCRIPT_DIR = __dirname;
+const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
+const HARNESS_DIR = path.join(PROJECT_ROOT, '.harness');
+const TOOLS_DIR = path.join(HARNESS_DIR, 'tools');
+
+console.log('================================================');
+console.log('  HARNESS Quality Gates - Pre-commit 检查');
+console.log('================================================');
+console.log('');
+
+console.log(`项目目录: ${PROJECT_ROOT}`);
+
+try {
+  process.chdir(PROJECT_ROOT);
+} catch (err) {
+  console.error('❌ 无法切换到项目目录');
+  process.exit(1);
+}
+
+const checks = [];
+
+// 1. Vue/TS 规范检查
+if (fs.existsSync(path.join(PROJECT_ROOT, 'front-end', 'src'))) {
+  checks.push({
+    name: 'Vue/TS 代码规范 (console.log, any)',
+    command: `node "${path.join(TOOLS_DIR, 'check-vue-lint.js')}"`,
+  });
+}
+
+// 2. 组件大小检查
+if (fs.existsSync(path.join(PROJECT_ROOT, 'front-end', 'src'))) {
+  checks.push({
+    name: '组件代码行数 (≤300行)',
+    command: `node "${path.join(TOOLS_DIR, 'check-component-size.js')}"`,
+  });
+}
+
+// 3. API 错误处理检查
+if (fs.existsSync(path.join(PROJECT_ROOT, 'front-end', 'src')) ||
+    fs.existsSync(path.join(PROJECT_ROOT, 'back-end', 'src'))) {
+  checks.push({
+    name: 'API 错误处理',
+    command: `node "${path.join(TOOLS_DIR, 'check-api-errors.js')}"`,
+  });
+}
+
+// 4. ESLint 检查 (前端 - 如果可用)
+if (fs.existsSync(path.join(PROJECT_ROOT, 'front-end', 'node_modules', '.bin', 'eslint'))) {
+  checks.push({
+    name: '前端 ESLint',
+    command: 'cd front-end && npx eslint src/ --max-warnings 0',
+  });
+}
+
+// 5. ESLint 检查 (后端 - 如果可用)
+if (fs.existsSync(path.join(PROJECT_ROOT, 'back-end', 'node_modules', '.bin', 'eslint'))) {
+  checks.push({
+    name: '后端 ESLint',
+    command: 'cd back-end && npx eslint src/ --max-warnings 0',
+  });
+}
+
+if (checks.length === 0) {
+  console.log('\n⚠️ 无可检查的项目文件，跳过检查');
+  process.exit(0);
+}
+
+let failed = false;
+
+for (const check of checks) {
+  console.log(`\n▶ 运行: ${check.name}`);
+  console.log('-'.repeat(50));
+
+  try {
+    execSync(check.command, {
+      cwd: PROJECT_ROOT,
+      encoding: 'utf8',
+      stdio: 'inherit',
+    });
+    console.log(`✅ ${check.name} - 通过`);
+  } catch (error) {
+    console.log(`❌ ${check.name} - 失败`);
+    failed = true;
+  }
+}
+
+console.log('');
+console.log('='.repeat(50));
+
+if (failed) {
+  console.log('❌ Pre-commit 检查失败');
+  console.log('');
+  console.log('请修复上述问题后重新提交:');
+  console.log('  node .harness/tools/test-all.js  # 查看详细错误');
+  console.log('');
+  process.exit(1);
+} else {
+  console.log('✅ 所有检查通过 - 允许提交');
+  console.log('');
+  process.exit(0);
+}
